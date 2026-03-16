@@ -37,6 +37,68 @@ function generation(n: bigint): bigint {
   return k - 1n
 }
 
+const MASK64 = 0xffffffffffffffffn
+
+/** MurmurHash3 64-bit finalizer, adapted for bigint */
+function mixBits(n: bigint): bigint {
+  let h = ((n < 0n ? -n : n) ^ ((n < 0n ? -n : n) >> 33n)) & MASK64
+  h = (h * 0xff51afd7ed558ccdn) & MASK64
+  h = (h ^ (h >> 33n)) & MASK64
+  h = (h * 0xc4ceb9fe1a85ec53n) & MASK64
+  h = (h ^ (h >> 33n)) & MASK64
+  return h
+}
+
+// --- Mate shuffling: deterministic permutation of males within a generation ---
+
+const SHUFFLE_ROUNDS = 3n
+
+/** Modular multiplicative inverse of odd a mod 2^b, via extended Euclidean */
+function modInverse(a: bigint, m: bigint): bigint {
+  let [old_r, r] = [((a % m) + m) % m, m]
+  let [old_s, s] = [1n, 0n]
+  while (r !== 0n) {
+    const q = old_r / r
+    ;[old_r, r] = [r, old_r - q * r]
+    ;[old_s, s] = [s, old_s - q * s]
+  }
+  return ((old_s % m) + m) % m
+}
+
+function lcgParams(gen: bigint, round: bigint): { a: bigint; c: bigint; mask: bigint } {
+  const numPairs = 1n << gen
+  const mask = numPairs - 1n
+  const a = (mixBits(gen * 0x9e3779b97f4a7c15n + round * 0x517cc1b727220a95n) & mask) | 1n
+  const c = mixBits(gen * 0x6c62272e07bb0142n + round * 0xff51afd7ed558ccdn) & mask
+  return { a, c, mask }
+}
+
+/** Deterministic permutation: maps female pair index → male pair index within a generation */
+function shuffleMate(femaleIdx: bigint, gen: bigint): bigint {
+  if (gen <= 0n) return 0n
+  let x = femaleIdx
+  for (let r = 0n; r < SHUFFLE_ROUNDS; r++) {
+    const { a, c, mask } = lcgParams(gen, r)
+    x = (a * x + c) & mask
+  }
+  return x
+}
+
+/** Inverse permutation: maps male pair index → female pair index */
+function inverseShuffleMate(maleIdx: bigint, gen: bigint): bigint {
+  if (gen <= 0n) return 0n
+  const numPairs = 1n << gen
+  let x = maleIdx
+  for (let r = SHUFFLE_ROUNDS - 1n; r >= 0n; r--) {
+    const { a, c, mask } = lcgParams(gen, r)
+    const aInv = modInverse(a, numPairs)
+    x = (aInv * ((x - c) & mask)) & mask
+  }
+  return x
+}
+
+// --- Structural parentage ---
+
 function structuralMother(n: bigint): bigint | null {
   if (n <= 1n) return null
   const gen = generation(n)
@@ -52,9 +114,11 @@ function structuralFather(n: bigint): bigint | null {
   const gen = generation(n)
   const offset = n - genStart(gen)
   const pairIndex = offset >> 1n
-  const parentPairIndex = pairIndex >> 1n
-  const parentGenStart = genStart(gen - 1n)
-  return parentGenStart + parentPairIndex * 2n + 1n
+  const motherPairIndex = pairIndex >> 1n
+  const parentGen = gen - 1n
+  const parentGenStart = genStart(parentGen)
+  const fatherPairIndex = shuffleMate(motherPairIndex, parentGen)
+  return parentGenStart + fatherPairIndex * 2n + 1n
 }
 
 /** Structural children: ids of the 4 children of the pair containing n */
@@ -62,22 +126,16 @@ function structuralChildren(n: bigint): [bigint, bigint, bigint, bigint] {
   const gen = generation(n)
   const gs = genStart(gen)
   const pairIndex = (n - gs) >> 1n
+  // Children are indexed by the female's pair index
+  const femalePairIndex = n % 2n === 0n
+    ? pairIndex
+    : inverseShuffleMate(pairIndex, gen)
   const childGenStart = genStart(gen + 1n)
-  const base = childGenStart + pairIndex * 4n
+  const base = childGenStart + femalePairIndex * 4n
   return [base, base + 1n, base + 2n, base + 3n]
 }
 
-const MASK64 = 0xffffffffffffffffn
-
-/** MurmurHash3 64-bit finalizer, adapted for bigint */
-function mixBits(n: bigint): bigint {
-  let h = ((n < 0n ? -n : n) ^ ((n < 0n ? -n : n) >> 33n)) & MASK64
-  h = (h * 0xff51afd7ed558ccdn) & MASK64
-  h = (h ^ (h >> 33n)) & MASK64
-  h = (h * 0xc4ceb9fe1a85ec53n) & MASK64
-  h = (h ^ (h >> 33n)) & MASK64
-  return h
-}
+// --- Bio father drift ---
 
 /** ~5% of NPCs get a different bio father from the same parent generation */
 function driftedFather(n: bigint): bigint | null {
@@ -85,9 +143,9 @@ function driftedFather(n: bigint): bigint | null {
   const gen = generation(n)
   const parentGen = gen - 1n
   const parentGenStart = genStart(parentGen)
-  const numMales = 1n << parentGen // half the parent gen size
-  if (numMales <= 1n) return null // gen 0 only has one male, can't drift
-  if (mixBits(n) % 20n !== 0n) return null // ~5% chance
+  const numMales = 1n << parentGen
+  if (numMales <= 1n) return null
+  if (mixBits(n) % 20n !== 0n) return null
   const structural = structuralFather(n)!
   const structuralMaleIdx = (structural - parentGenStart - 1n) / 2n
   const h = mixBits(n * 0x9e3779b97f4a7c15n)
@@ -96,14 +154,17 @@ function driftedFather(n: bigint): bigint | null {
   return parentGenStart + newMaleIdx * 2n + 1n
 }
 
+// --- Blend ---
+
 function applyBlendRule(rule: BlendRule, m: unknown, f: unknown, id: bigint): unknown {
   if (typeof rule === "function") return rule(m, f, id)
   if (rule === "mother") return m
   if (rule === "father") return f
-  // "average" — works for numbers, falls back to mother for non-numeric
   if (typeof m === "number" && typeof f === "number") return (m + f) / 2
   return m
 }
+
+// --- NPC class ---
 
 interface Cache {
   exists: Map<bigint, boolean>

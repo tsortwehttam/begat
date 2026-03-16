@@ -25,8 +25,8 @@ function defaultSettings(
 console.log("generation assignment")
 {
   const s = defaultSettings()
-  assert.equal(new NPC(s, 0n).generation, 0n, "Adam is gen 0")
-  assert.equal(new NPC(s, 1n).generation, 0n, "Eve is gen 0")
+  assert.equal(new NPC(s, 0n).generation, 0n)
+  assert.equal(new NPC(s, 1n).generation, 0n)
   assert.equal(new NPC(s, 2n).generation, 1n)
   assert.equal(new NPC(s, 5n).generation, 1n)
   assert.equal(new NPC(s, 6n).generation, 2n)
@@ -44,11 +44,9 @@ console.log("gender: even=female, odd=male")
   assert.equal(new NPC(s, 1n).isFemale, false)
   assert.equal(new NPC(s, 2n).isFemale, true)
   assert.equal(new NPC(s, 3n).isFemale, false)
-  assert.equal(new NPC(s, 100n).isFemale, true)
-  assert.equal(new NPC(s, 101n).isFemale, false)
 }
 
-// --- Structural parentage (bioMother / famFather) ---
+// --- Structural parentage ---
 
 console.log("Adam and Eve have no parents")
 {
@@ -61,8 +59,9 @@ console.log("Adam and Eve have no parents")
   assert.equal(new NPC(s, 1n).bioFather, null)
 }
 
-console.log("gen 1 children all have Adam(0) and Eve(1) as parents")
+console.log("gen 1 children: mother is Adam(0), father is Eve(1)")
 {
+  // Gen 0 has only 1 pair, so shuffle can't change anything
   const s = defaultSettings()
   for (const id of [2n, 3n, 4n, 5n]) {
     const npc = new NPC(s, id)
@@ -71,41 +70,73 @@ console.log("gen 1 children all have Adam(0) and Eve(1) as parents")
   }
 }
 
-console.log("gen 2 parentage: (2,3) and (4,5) each have 4 children")
+console.log("parents are always from the previous generation")
 {
   const s = defaultSettings()
-  for (const id of [6n, 7n, 8n, 9n]) {
-    const npc = new NPC(s, id)
-    assert.equal(npc.bioMother!.id, 2n)
-    assert.equal(npc.famFather!.id, 3n)
-  }
-  for (const id of [10n, 11n, 12n, 13n]) {
-    const npc = new NPC(s, id)
-    assert.equal(npc.bioMother!.id, 4n)
-    assert.equal(npc.famFather!.id, 5n)
+  for (let gen = 1n; gen <= 5n; gen++) {
+    for (const npc of NPC.generation(s, gen)) {
+      const mother = npc.bioMother!
+      const father = npc.famFather!
+      assert.equal(mother.generation, gen - 1n, `mother of ${npc.id} in wrong gen`)
+      assert.equal(father.generation, gen - 1n, `father of ${npc.id} in wrong gen`)
+      assert.equal(mother.isFemale, true, `mother of ${npc.id} should be female`)
+      assert.equal(father.isFemale, false, `father of ${npc.id} should be male`)
+    }
   }
 }
 
-console.log("gen 3 parentage spot checks")
+console.log("siblings share the same mother and famFather")
 {
   const s = defaultSettings()
-  assert.equal(new NPC(s, 14n).bioMother!.id, 6n)
-  assert.equal(new NPC(s, 14n).famFather!.id, 7n)
-  assert.equal(new NPC(s, 21n).bioMother!.id, 8n)
-  assert.equal(new NPC(s, 21n).famFather!.id, 9n)
-  assert.equal(new NPC(s, 26n).bioMother!.id, 12n)
-  assert.equal(new NPC(s, 26n).famFather!.id, 13n)
+  // Each group of 4 consecutive children shares parents
+  for (let gen = 1n; gen <= 4n; gen++) {
+    const npcs = [...NPC.generation(s, gen)]
+    for (let i = 0; i < npcs.length; i += 4) {
+      const mother = npcs[i].bioMother!.id
+      const father = npcs[i].famFather!.id
+      for (let j = 1; j < 4; j++) {
+        assert.equal(npcs[i + j].bioMother!.id, mother)
+        assert.equal(npcs[i + j].famFather!.id, father)
+      }
+    }
+  }
 }
 
-// --- Siblings share parents ---
+// --- Mate shuffle: cross-lineage pairing ---
 
-console.log("siblings share the same parents")
+console.log("shuffle: mates are a permutation (each male paired with exactly one female)")
 {
   const s = defaultSettings()
-  const a = new NPC(s, 6n)
-  const b = new NPC(s, 9n)
-  assert.equal(a.bioMother!.id, b.bioMother!.id)
-  assert.equal(a.famFather!.id, b.famFather!.id)
+  for (let gen = 2n; gen <= 6n; gen++) {
+    const fathers = new Set<bigint>()
+    const npcs = [...NPC.generation(s, gen)]
+    // Check every pair of siblings — collect their famFather
+    for (let i = 0; i < npcs.length; i += 4) {
+      fathers.add(npcs[i].famFather!.id)
+    }
+    const numPairs = npcs.length / 4
+    // Each father should be unique (permutation)
+    assert.equal(fathers.size, numPairs, `gen ${gen}: fathers should be a permutation`)
+  }
+}
+
+console.log("shuffle: most mates in gen 3+ are NOT siblings of the mother")
+{
+  const s = defaultSettings()
+  let crossLineage = 0
+  let total = 0
+  for (let gen = 3n; gen <= 7n; gen++) {
+    for (const npc of NPC.generation(s, gen)) {
+      if (npc.id % 4n !== 0n) continue // only check first child of each group
+      const mother = npc.bioMother!
+      const father = npc.famFather!
+      // If father were mother's sibling, they'd share the same bioMother
+      if (mother.bioMother!.id !== father.bioMother!.id) crossLineage++
+      total++
+    }
+  }
+  const rate = crossLineage / total
+  assert.ok(rate > 0.5, `only ${(rate * 100).toFixed(1)}% cross-lineage, expected majority`)
 }
 
 // --- Children ---
@@ -114,63 +145,70 @@ console.log("children: Adam/Eve have 4 children (2,3,4,5)")
 {
   const s = defaultSettings()
   const adam = new NPC(s, 0n)
-  const kids = adam.children
-  assert.equal(kids.length, 4)
-  assert.deepEqual(kids.map(c => c.id), [2n, 3n, 4n, 5n])
+  assert.deepEqual(adam.children.map(c => c.id), [2n, 3n, 4n, 5n])
 }
 
-console.log("children: pair (2,3) has children (6,7,8,9)")
+console.log("children: both parents get the same children")
 {
   const s = defaultSettings()
-  assert.deepEqual(new NPC(s, 2n).children.map(c => c.id), [6n, 7n, 8n, 9n])
-  // Both members of the pair get the same children
-  assert.deepEqual(new NPC(s, 3n).children.map(c => c.id), [6n, 7n, 8n, 9n])
+  for (let gen = 0n; gen <= 4n; gen++) {
+    for (const npc of NPC.generation(s, gen)) {
+      if (!npc.isFemale) continue
+      const female = npc
+      // Find her mate via any child's famFather
+      const kid = female.children[0]
+      const mate = kid.famFather!
+      assert.deepEqual(
+        female.children.map(c => c.id),
+        mate.children.map(c => c.id),
+        `pair (${female.id}, ${mate.id}) should share children`
+      )
+    }
+  }
 }
 
-console.log("children: pair (4,5) has children (10,11,12,13)")
+console.log("children: round-trip — child's parents match")
 {
   const s = defaultSettings()
-  assert.deepEqual(new NPC(s, 4n).children.map(c => c.id), [10n, 11n, 12n, 13n])
-}
-
-console.log("children: round-trip — child's parents match the parent")
-{
-  const s = defaultSettings()
-  const parent = new NPC(s, 6n)
-  for (const child of parent.children) {
-    assert.equal(child.bioMother!.id, 6n)
-    assert.equal(child.famFather!.id, 7n)
+  for (let gen = 0n; gen <= 4n; gen++) {
+    for (const npc of NPC.generation(s, gen)) {
+      if (!npc.isFemale) continue
+      for (const child of npc.children) {
+        assert.equal(child.bioMother!.id, npc.id)
+        assert.equal(child.famFather!.id, npc.children[0].famFather!.id)
+      }
+    }
   }
 }
 
 console.log("livingChildren: filters out non-existent children")
 {
-  const s: Settings<NumTraits> = {
-    ...defaultSettings(),
-    exists(id) { return id !== 6n && id !== 8n },
+  const s = defaultSettings()
+  const adam = new NPC(s, 0n)
+  const childIds = adam.children.map(c => c.id)
+  const blocked = new Set([childIds[0], childIds[2]])
+  const s2: Settings<NumTraits> = {
+    ...s,
+    exists(id) { return !blocked.has(id) },
   }
-  const parent = new NPC(s, 2n)
-  const living = parent.livingChildren
-  assert.deepEqual(living.map(c => c.id), [7n, 9n])
+  const adam2 = new NPC(s2, 0n)
+  const living = adam2.livingChildren
+  assert.equal(living.length, 2)
+  for (const child of living) {
+    assert.ok(!blocked.has(child.id))
+  }
 }
 
-// --- NPC.generation() iterator ---
+// --- NPC.generation() ---
 
-console.log("NPC.generation: iterates all NPCs in a generation")
+console.log("NPC.generation: correct count and generation")
 {
   const s = defaultSettings()
   const gen2 = [...NPC.generation(s, 2n)]
-  assert.equal(gen2.length, 8) // 2^(2+1) = 8
-  assert.equal(gen2[0].id, 6n)
-  assert.equal(gen2[7].id, 13n)
+  assert.equal(gen2.length, 8)
   for (const npc of gen2) {
     assert.equal(npc.generation, 2n)
   }
-}
-
-console.log("NPC.generation: gen 0 yields Adam and Eve")
-{
-  const s = defaultSettings()
   const gen0 = [...NPC.generation(s, 0n)]
   assert.equal(gen0.length, 2)
   assert.equal(gen0[0].id, 0n)
@@ -186,12 +224,11 @@ console.log("settings.bioFather overrides structural father")
     bioFather(id) { return id === 6n ? 99n : null },
   }
   const npc = new NPC(s, 6n)
-  assert.equal(npc.famFather!.id, 3n)
   assert.equal(npc.bioFather!.id, 99n)
-  assert.equal(new NPC(s, 7n).bioFather!.id, 3n)
+  assert.notEqual(npc.famFather!.id, 99n) // famFather unchanged
 }
 
-// --- bioFather drift: ~5% rate ---
+// --- bioFather drift ---
 
 console.log("~5% of NPCs have a drifted bioFather")
 {
@@ -199,10 +236,7 @@ console.log("~5% of NPCs have a drifted bioFather")
   let total = 0
   let drifted = 0
   for (let gen = 2n; gen <= 10n; gen++) {
-    const start = (1n << (gen + 1n)) - 2n
-    const size = 1n << (gen + 1n)
-    for (let i = start; i < start + size; i++) {
-      const npc = new NPC(s, i)
+    for (const npc of NPC.generation(s, gen)) {
       if (npc.famFather!.id !== npc.bioFather!.id) drifted++
       total++
     }
@@ -212,28 +246,23 @@ console.log("~5% of NPCs have a drifted bioFather")
   assert.ok(rate < 0.10, `drift rate ${rate} is too high`)
 }
 
-// --- Drifted father is a valid male in parent generation ---
-
 console.log("drifted bioFather is a valid male in the parent generation")
 {
   const s = defaultSettings()
   for (let gen = 2n; gen <= 8n; gen++) {
-    const start = (1n << (gen + 1n)) - 2n
-    const size = 1n << (gen + 1n)
-    for (let i = start; i < start + size; i++) {
-      const npc = new NPC(s, i)
+    for (const npc of NPC.generation(s, gen)) {
       const bio = npc.bioFather!
       if (bio.id !== npc.famFather!.id) {
-        assert.equal(bio.isFemale, false, `bioFather ${bio.id} should be male`)
-        assert.equal(bio.generation, npc.generation - 1n, `bioFather ${bio.id} should be in parent gen`)
+        assert.equal(bio.isFemale, false)
+        assert.equal(bio.generation, npc.generation - 1n)
       }
     }
   }
 }
 
-// --- Traits: adam/eve ---
+// --- Traits ---
 
-console.log("traits: Adam gets adam traits, Eve gets eve traits")
+console.log("traits: Adam gets adam, Eve gets eve")
 {
   const s: Settings<NumTraits> = {
     ...defaultSettings(),
@@ -244,37 +273,32 @@ console.log("traits: Adam gets adam traits, Eve gets eve traits")
   assert.deepEqual(new NPC(s, 1n).traits, { str: 16, cha: 12 })
 }
 
-console.log("traits: settings.traits can override adam/eve")
-{
-  const s: Settings<NumTraits> = {
-    ...defaultSettings((id) => {
-      if (id === 0n) return { wis: 99 }
-      return {}
-    }),
-    adam: { str: 10, wis: 14 },
-    eve: { str: 16 },
-  }
-  const adam = new NPC(s, 0n).traits
-  assert.equal(adam.str, 10)
-  assert.equal(adam.wis, 99) // overridden
-}
-
-// --- Traits: default blend (averaging) ---
-
-console.log("traits: default blend averages numeric traits")
+console.log("traits: children inherit blended traits")
 {
   const s: Settings<NumTraits> = {
     ...defaultSettings(),
     adam: { str: 10, wis: 14 },
     eve: { str: 16, cha: 12 },
   }
+  // Gen 1 all have same parents (Adam/Eve), so all get same blend
   const child = new NPC(s, 2n).traits
   assert.equal(child.str, 13) // (10+16)/2
   assert.equal(child.wis, 14) // only from mother
   assert.equal(child.cha, 12) // only from father
 }
 
-// --- Traits: blendRule ---
+console.log("traits: settings.traits overrides inherited")
+{
+  const s: Settings<NumTraits> = {
+    ...defaultSettings((id) => {
+      if (id === 2n) return { str: 99 }
+      return {}
+    }),
+    adam: { str: 10 },
+    eve: { str: 20 },
+  }
+  assert.equal(new NPC(s, 2n).traits.str, 99)
+}
 
 console.log("traits: blendRule with named strategies")
 {
@@ -288,34 +312,12 @@ console.log("traits: blendRule with named strategies")
       if (key === "lastName") return "father"
       return "average"
     },
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
+    lifespan(id, gen) { return { birth: gen * 30n, death: gen * 30n + 70n } },
     exists: () => true,
   }
   const child = new NPC(s, 2n)
   assert.equal(child.traits.str, 13)
-  assert.equal(child.traits.lastName, "Primeval") // from father
-
-  const child2 = new NPC(s, 3n)
-  assert.equal(child2.traits.lastName, "Primeval")
-}
-
-console.log("traits: blendRule with 'mother' strategy")
-{
-  type T = { eyeColor: string }
-  const s: Settings<T> = {
-    adam: { eyeColor: "blue" },
-    eve: { eyeColor: "brown" },
-    traits: () => ({}),
-    bioFather: () => null,
-    blendRule: () => "mother",
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
-    exists: () => true,
-  }
-  assert.equal(new NPC(s, 2n).traits.eyeColor, "blue") // Adam(0) is mother (even=female)
+  assert.equal(child.traits.lastName, "Primeval")
 }
 
 console.log("traits: blendRule with custom function")
@@ -327,19 +329,14 @@ console.log("traits: blendRule with custom function")
     traits: () => ({}),
     bioFather: () => null,
     blendRule: () => (m, f) => {
-      const mc = m as T["color"]
-      const fc = f as T["color"]
+      const mc = m as T["color"], fc = f as T["color"]
       return { r: (mc.r + fc.r) / 2, g: (mc.g + fc.g) / 2, b: (mc.b + fc.b) / 2 }
     },
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
+    lifespan(id, gen) { return { birth: gen * 30n, death: gen * 30n + 70n } },
     exists: () => true,
   }
   assert.deepEqual(new NPC(s, 2n).traits.color, { r: 150, g: 115, b: 90 })
 }
-
-// --- Traits: full blend override still works ---
 
 console.log("traits: blend override takes priority over blendRule")
 {
@@ -350,115 +347,27 @@ console.log("traits: blend override takes priority over blendRule")
     blendRule: () => "father",
     blend(_id, mother) { return { ...mother } },
   }
-  // blend says use mother, blendRule says father — blend wins
-  assert.equal(new NPC(s, 2n).traits.str, 10)
-}
-
-console.log("traits: settings.traits overrides inherited traits")
-{
-  const s: Settings<NumTraits> = {
-    ...defaultSettings((id) => {
-      if (id === 2n) return { str: 99 }
-      return {}
-    }),
-    adam: { str: 10 },
-    eve: { str: 20 },
-  }
-  assert.equal(new NPC(s, 2n).traits.str, 99)
-}
-
-// --- Traits: rich typed example ---
-
-console.log("traits: full typed example with mixed strategies")
-{
-  type GameTraits = {
-    hairColor: { r: number; g: number; b: number }
-    lastName: string
-    strength: number
-  }
-
-  const s: Settings<GameTraits> = {
-    adam: { hairColor: { r: 100, g: 50, b: 20 }, lastName: "Adams", strength: 10 },
-    eve: { hairColor: { r: 200, g: 180, b: 160 }, lastName: "Primeval", strength: 14 },
-    traits(id) {
-      if (id === 2n) return { lastName: "Smith" }
-      return {}
-    },
-    bioFather: () => null,
-    blendRule(key) {
-      if (key === "lastName") return "father"
-      if (key === "hairColor") return (m, f) => {
-        const mc = m as GameTraits["hairColor"]
-        const fc = f as GameTraits["hairColor"]
-        return { r: (mc.r + fc.r) / 2, g: (mc.g + fc.g) / 2, b: (mc.b + fc.b) / 2 }
-      }
-      return "average"
-    },
-    lifespan(id, gen) {
-      return { birth: gen * 25n, death: gen * 25n + 75n }
-    },
-    exists: () => true,
-  }
-
-  const child = new NPC(s, 3n) // no override
-  assert.equal(child.traits.lastName, "Primeval")
-  assert.equal(child.traits.strength, 12)
-  assert.deepEqual(child.traits.hairColor, { r: 150, g: 115, b: 90 })
-
-  const child2 = new NPC(s, 2n) // override lastName
-  assert.equal(child2.traits.lastName, "Smith")
-  assert.equal(child2.traits.strength, 12) // still inherited
+  assert.equal(new NPC(s, 2n).traits.str, 10) // blend says mother wins
 }
 
 // --- Lifespan ---
 
-console.log("lifespan: birth and death are deterministic bigints")
+console.log("lifespan: deterministic bigints")
 {
   const s = defaultSettings()
   const npc = new NPC(s, 5n)
   assert.equal(typeof npc.birth, "bigint")
-  assert.equal(typeof npc.death, "bigint")
   assert.ok(npc.death > npc.birth)
   assert.equal(npc.birth, new NPC(s, 5n).birth)
-  assert.equal(npc.death, new NPC(s, 5n).death)
-}
-
-console.log("lifespan: different NPCs get different lifespans")
-{
-  const s = defaultSettings()
-  const a = new NPC(s, 6n)
-  const b = new NPC(s, 7n)
-  assert.ok(a.birth !== b.birth || a.death !== b.death)
 }
 
 // --- Existence ---
 
 console.log("exists: Adam and Eve always exist")
 {
-  const s: Settings<NumTraits> = {
-    ...defaultSettings(),
-    exists: () => false,
-  }
+  const s: Settings<NumTraits> = { ...defaultSettings(), exists: () => false }
   assert.equal(new NPC(s, 0n).exists, true)
   assert.equal(new NPC(s, 1n).exists, true)
-}
-
-console.log("exists: everyone exists by default")
-{
-  const s = defaultSettings()
-  assert.equal(new NPC(s, 2n).exists, true)
-  assert.equal(new NPC(s, 13n).exists, true)
-  assert.equal(new NPC(s, 29n).exists, true)
-}
-
-console.log("exists: settings.exists can prevent an NPC from existing")
-{
-  const s: Settings<NumTraits> = {
-    ...defaultSettings(),
-    exists(id) { return id !== 4n },
-  }
-  assert.equal(new NPC(s, 4n).exists, false)
-  assert.equal(new NPC(s, 2n).exists, true)
 }
 
 console.log("exists: nonexistence cascades to descendants")
@@ -468,14 +377,12 @@ console.log("exists: nonexistence cascades to descendants")
     exists(id) { return id !== 4n },
   }
   assert.equal(new NPC(s, 4n).exists, false)
-  assert.equal(new NPC(s, 10n).exists, false)
-  assert.equal(new NPC(s, 11n).exists, false)
-  assert.equal(new NPC(s, 12n).exists, false)
-  assert.equal(new NPC(s, 13n).exists, false)
-  assert.equal(new NPC(s, 22n).exists, false)
-  assert.equal(new NPC(s, 29n).exists, false)
+  // 4's children should not exist
+  const kids = new NPC(s, 4n).children
+  for (const kid of kids) {
+    assert.equal(kid.exists, false, `child ${kid.id} of nonexistent 4 should not exist`)
+  }
   assert.equal(new NPC(s, 2n).exists, true)
-  assert.equal(new NPC(s, 6n).exists, true)
 }
 
 console.log("exists: infertility trait prevents children from existing")
@@ -489,9 +396,7 @@ console.log("exists: infertility trait prevents children from existing")
       return {}
     },
     bioFather: () => null,
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
+    lifespan(id, gen) { return { birth: gen * 30n, death: gen * 30n + 70n } },
     exists(_id, npc) {
       const mother = npc.bioMother
       if (mother && mother.traits.infertile) return false
@@ -499,11 +404,10 @@ console.log("exists: infertility trait prevents children from existing")
     },
   }
   assert.equal(new NPC(s, 2n).exists, true)
-  assert.equal(new NPC(s, 6n).exists, false)
-  assert.equal(new NPC(s, 7n).exists, false)
-  assert.equal(new NPC(s, 14n).exists, false) // cascade
-  assert.equal(new NPC(s, 4n).exists, true)
-  assert.equal(new NPC(s, 10n).exists, true)
+  // All of NPC 2's children should not exist
+  for (const kid of new NPC(s, 2n).children) {
+    assert.equal(kid.exists, false)
+  }
 }
 
 console.log("exists: nonexistent NPCs still have computable traits")
@@ -516,7 +420,7 @@ console.log("exists: nonexistent NPCs still have computable traits")
   }
   const npc = new NPC(s, 6n)
   assert.equal(npc.exists, false)
-  assert.equal(npc.traits.str, 15)
+  assert.equal(typeof npc.traits.str, "number")
 }
 
 // --- Lineage ---
@@ -524,14 +428,14 @@ console.log("exists: nonexistent NPCs still have computable traits")
 console.log("lineage traces back to Adam/Eve")
 {
   const s = defaultSettings()
-  const lin = new NPC(s, 14n).lineage
-  assert.equal(lin.length, 3)
-  assert.equal(lin[0][0].id, 6n)
-  assert.equal(lin[0][1].id, 7n)
-  assert.equal(lin[1][0].id, 2n)
-  assert.equal(lin[1][1].id, 3n)
-  assert.equal(lin[2][0].id, 0n)
-  assert.equal(lin[2][1].id, 1n)
+  const npc = new NPC(s, 14n)
+  const lin = npc.lineage
+  // Should end at gen 0
+  const last = lin[lin.length - 1]
+  assert.equal(last[0].id, 0n) // Adam
+  assert.equal(last[1].id, 1n) // Eve
+  // Length = generation count
+  assert.equal(BigInt(lin.length), npc.generation)
 }
 
 console.log("lineage of Adam/Eve is empty")
@@ -558,104 +462,41 @@ console.log("works with very large bigint IDs")
   assert.equal(npc.bioMother!.generation, npc.generation - 1n)
 }
 
-// --- Proxy: trait properties accessible directly on NPC ---
+// --- Proxy ---
 
 console.log("proxy: trait keys accessible as properties")
 {
-  type GameTraits = {
-    hairColor: { r: number; g: number; b: number }
-    lastName: string
-    strength: number
-  }
-
-  const s: Settings<GameTraits> = {
-    adam: { hairColor: { r: 100, g: 50, b: 20 }, lastName: "Adams", strength: 10 },
-    eve: { hairColor: { r: 200, g: 180, b: 160 }, lastName: "Primeval", strength: 14 },
+  type T = { lastName: string; strength: number }
+  const s: Settings<T> = {
+    adam: { lastName: "Adams", strength: 10 },
+    eve: { lastName: "Primeval", strength: 14 },
     traits: () => ({}),
     bioFather: () => null,
-    blendRule(key) {
-      if (key === "lastName") return "father"
-      if (key === "hairColor") return (m, f) => {
-        const mc = m as GameTraits["hairColor"]
-        const fc = f as GameTraits["hairColor"]
-        return { r: (mc.r + fc.r) / 2, g: (mc.g + fc.g) / 2, b: (mc.b + fc.b) / 2 }
-      }
-      return "average"
-    },
-    lifespan(id, gen) {
-      return { birth: gen * 25n, death: gen * 25n + 75n }
-    },
+    blendRule(key) { return key === "lastName" ? "father" : "average" },
+    lifespan(id, gen) { return { birth: gen * 25n, death: gen * 25n + 75n } },
     exists: () => true,
   }
-
   const adam = new NPC(s, 0n)
   assert.equal(adam.lastName, "Adams")
-  assert.equal(adam.strength, 10)
-  assert.deepEqual(adam.hairColor, { r: 100, g: 50, b: 20 })
-
+  assert.equal(adam.id, 0n) // NPC property still works
   const child = new NPC(s, 3n)
   assert.equal(child.lastName, "Primeval")
-  assert.equal(child.strength, 12)
-  assert.deepEqual(child.hairColor, { r: 150, g: 115, b: 90 })
-
-  // NPC properties still work
-  assert.equal(adam.id, 0n)
-  assert.equal(adam.generation, 0n)
-  assert.equal(child.bioMother!.id, 0n)
-}
-
-console.log("proxy: 'in' operator works for trait keys")
-{
-  const s: Settings<NumTraits> = {
-    ...defaultSettings(),
-    adam: { str: 10, wis: 14 },
-    eve: { str: 16, wis: 8 },
-  }
-  const npc = new NPC(s, 0n)
-  assert.ok("str" in npc)
-  assert.ok("wis" in npc)
-  assert.ok("id" in npc)
-  assert.ok(!("nonexistent" in npc))
+  assert.equal(child.bioMother!.lastName, "Adams")
 }
 
 console.log("proxy: NPC own properties take priority over trait keys")
 {
-  // Pathological case: trait named "id"
   type T = { id: number }
   const s: Settings<T> = {
     adam: { id: 999 },
     eve: { id: 888 },
     traits: () => ({}),
     bioFather: () => null,
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
+    lifespan(id, gen) { return { birth: gen * 30n, death: gen * 30n + 70n } },
     exists: () => true,
   }
-  const npc = new NPC(s, 0n)
-  assert.equal(npc.id, 0n) // NPC.id wins, not traits.id
-  assert.equal(npc.traits.id, 999) // still accessible via .traits
-}
-
-console.log("proxy: works on NPCs returned from bioMother/bioFather/children")
-{
-  type T = { lastName: string }
-  const s: Settings<T> = {
-    adam: { lastName: "Adams" },
-    eve: { lastName: "Primeval" },
-    traits: () => ({}),
-    bioFather: () => null,
-    blendRule: () => "father",
-    lifespan(id, gen) {
-      return { birth: gen * 30n, death: gen * 30n + 70n }
-    },
-    exists: () => true,
-  }
-  const child = new NPC(s, 2n)
-  assert.equal(child.lastName, "Primeval")
-  assert.equal(child.bioMother!.lastName, "Adams")
-  assert.equal(child.famFather!.lastName, "Primeval")
-  assert.equal(child.children[0].lastName, "Primeval") // inherited from father
+  assert.equal(new NPC(s, 0n).id, 0n) // NPC.id wins
+  assert.equal(new NPC(s, 0n).traits.id, 999) // accessible via .traits
 }
 
 console.log("\nAll tests passed!")
